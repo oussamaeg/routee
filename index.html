@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Route Planner</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Segoe UI', sans-serif; display: flex; height: 100vh; overflow: hidden; }
+#sidebar { width: 420px; min-width: 420px; background: #f8f9fa; display: flex; flex-direction: column; border-right: 2px solid #dee2e6; }
+#header { padding: 16px 20px; background: #2c3e50; color: white; }
+#header h1 { font-size: 20px; font-weight: 600; }
+#header p { font-size: 13px; opacity: 0.8; margin-top: 4px; }
+#input-area { padding: 12px 20px; border-bottom: 1px solid #dee2e6; background: white; position: relative; }
+#input-row { display: flex; gap: 8px; }
+#input-area input { flex: 1; padding: 10px 12px; border: 1px solid #ced4da; border-radius: 6px; font-size: 14px; outline: none; }
+#input-area input:focus { border-color: #2c3e50; }
+#input-area button { padding: 10px 14px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 14px; white-space: nowrap; border: none; }
+#add-btn { background: #27ae60; color: white; }
+#add-btn:hover { background: #219a52; }
+#locate-btn { background: #ecf0f1; color: #2c3e50; border: 1px solid #ced4da !important; font-size: 16px; padding: 8px 12px; }
+#locate-btn:hover { background: #d5dbdb; }
+button:disabled { opacity: 0.6; cursor: not-allowed; }
+#suggestions { position: absolute; top: 100%; left: 20px; right: 20px; background: white; border: 1px solid #ced4da; border-top: none; border-radius: 0 0 8px 8px; max-height: 300px; overflow-y: auto; display: none; z-index: 1000; box-shadow: 0 8px 24px rgba(0,0,0,0.15); }
+.sugg-item { padding: 10px 14px; cursor: pointer; font-size: 13px; border-bottom: 1px solid #f0f0f0; }
+.sugg-item:hover, .sugg-item.active { background: #eaf2f8; }
+.sugg-item .name { font-weight: 600; color: #2c3e50; }
+.sugg-item .detail { color: #7f8c8d; font-size: 11px; margin-top: 2px; }
+#list-container { flex: 1; overflow-y: auto; padding: 12px 20px; }
+#list-container h3 { font-size: 14px; color: #6c757d; margin-bottom: 10px; text-transform: uppercase; letter-spacing: 1px; display: flex; justify-content: space-between; }
+#list-container h3 span { color: #2c3e50; }
+.address-item { display: flex; align-items: center; padding: 10px 12px; background: white; border-radius: 8px; margin-bottom: 8px; border: 1px solid #e9ecef; gap: 10px; }
+.address-item .num { width: 28px; height: 28px; border-radius: 50%; background: #2c3e50; color: white; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; flex-shrink: 0; }
+.address-item .text { flex: 1; font-size: 13px; line-height: 1.3; min-width: 0; }
+.address-item .text .short { font-weight: 600; color: #2c3e50; }
+.address-item .text .full { font-size: 11px; color: #7f8c8d; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.address-item .remove-btn { background: none; border: none; color: #e74c3c; cursor: pointer; font-size: 20px; padding: 0 4px; opacity: 0.5; }
+.address-item .remove-btn:hover { opacity: 1; }
+.address-item.routed .num { background: #e67e22; }
+#action-area { padding: 16px 20px; border-top: 1px solid #dee2e6; background: white; }
+#find-route-btn { width: 100%; padding: 14px; background: #e67e22; color: white; border: none; border-radius: 8px; font-size: 16px; font-weight: 700; cursor: pointer; }
+#find-route-btn:hover:not(:disabled) { background: #d35400; }
+#find-route-btn:disabled { background: #bdc3c7; cursor: not-allowed; }
+#result-info { padding: 12px 20px; border-top: 1px solid #dee2e6; background: #fff3cd; display: none; font-size: 14px; }
+#result-info .total-dist { color: #2c3e50; font-weight: 700; font-size: 16px; }
+#map { flex: 1; height: 100vh; cursor: crosshair; }
+.status-msg { font-size: 13px; color: #95a5a6; padding: 20px; text-align: center; }
+.spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid #ccc; border-top-color: #2c3e50; border-radius: 50%; animation: spin 0.6s linear infinite; vertical-align: middle; margin-right: 6px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+#error-msg { display: none; padding: 10px 20px; background: #fde8e8; color: #c0392b; font-size: 13px; border-bottom: 1px solid #f5c6cb; }
+#map-hint { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); background: rgba(44,62,80,0.85); color: white; padding: 8px 16px; border-radius: 20px; font-size: 13px; pointer-events: none; z-index: 1000; display: none; }
+@media (max-width: 768px) { #sidebar { width: 100%; min-width: unset; } #map { display: none; } }
+</style>
+</head>
+<body>
+
+<div id="sidebar">
+  <div id="header">
+    <h1>Route Planner</h1>
+    <p>Add locations &amp; find the shortest route</p>
+  </div>
+  <div id="error-msg"></div>
+  <div id="input-area">
+    <div id="input-row">
+      <input type="text" id="addr-input" placeholder="Type address or click on map..." autocomplete="off" />
+      <button id="locate-btn" title="My location">📍</button>
+      <button id="add-btn">+ Add</button>
+    </div>
+    <div id="suggestions"></div>
+  </div>
+  <div id="list-container">
+    <h3>Locations <span id="addr-count">0</span></h3>
+    <div id="address-list"></div>
+    <p class="status-msg" id="status-msg">No locations yet. Type above, click the map, or use 📍</p>
+  </div>
+  <div id="result-info">
+    <strong>Route found!</strong> Total: <span class="total-dist" id="total-dist"></span><br>
+    <span id="route-summary"></span>
+  </div>
+  <div id="action-area">
+    <button id="find-route-btn" disabled>Find Shortest Route</button>
+  </div>
+</div>
+<div id="map"></div>
+<div id="map-hint">Click anywhere on the map to add a location</div>
+
+<script>
+// ============================================================
+// CONFIG - choose your geocoding service
+// "photon" is fastest & most reliable. "nominatim" as fallback.
+// ============================================================
+const GEOCODER = 'photon'; // 'photon' | 'nominatim'
+// ============================================================
+
+const locations = [];
+const map = L.map('map').setView([20, 0], 2);
+
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '&copy; OpenStreetMap contributors', maxZoom: 19
+}).addTo(map);
+
+let markers = [];
+let routeLine = null;
+let clickMarker = null;
+let searchTimeout = null;
+let selectedIdx = -1;
+let currentSugg = [];
+
+const addrInput = document.getElementById('addr-input');
+const addBtn = document.getElementById('add-btn');
+const locateBtn = document.getElementById('locate-btn');
+const addrList = document.getElementById('address-list');
+const addrCount = document.getElementById('addr-count');
+const statusMsg = document.getElementById('status-msg');
+const findBtn = document.getElementById('find-route-btn');
+const resultInfo = document.getElementById('result-info');
+const totalDistSpan = document.getElementById('total-dist');
+const routeSummary = document.getElementById('route-summary');
+const suggestionsEl = document.getElementById('suggestions');
+const errorMsg = document.getElementById('error-msg');
+const mapHint = document.getElementById('map-hint');
+
+let isAddingFromMap = false;
+
+function showError(msg) { errorMsg.textContent = msg; errorMsg.style.display = 'block'; setTimeout(() => { errorMsg.style.display = 'none'; }, 6000); }
+
+// ---- Map click: add location instantly ----
+map.on('click', async function(e) {
+  if (isAddingFromMap) return;
+  isAddingFromMap = true;
+  const { lat, lng } = e.latlng;
+  // Try reverse geocode
+  let name = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+  try {
+    if (GEOCODER === 'photon') {
+      const url = `https://photon.komoot.io/reverse?lon=${lng}&lat=${lat}`;
+      const r = await fetch(url);
+      const d = await r.json();
+      if (d && d.features && d.features[0]) {
+        name = d.features[0].properties.name || d.features[0].properties.street || name;
+        const p = d.features[0].properties;
+        const parts = [p.name, p.street, p.city, p.state, p.country].filter(Boolean);
+        name = parts.join(', ');
+      }
+    } else {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&accept-language=en`;
+      const r = await fetch(url, { headers: { 'User-Agent': 'RoutePlannerApp/1.0' } });
+      const d = await r.json();
+      if (d && d.display_name) name = d.display_name;
+    }
+  } catch (_) { name = `${lat.toFixed(5)}, ${lng.toFixed(5)}`; }
+
+  // Show temp marker with bounce
+  if (clickMarker) map.removeLayer(clickMarker);
+  clickMarker = L.marker([lat, lng], {
+    icon: L.divIcon({
+      html: `<div style="background:#e67e22;color:white;width:20px;height:20px;border-radius:50%;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,0.4);"></div>`,
+      className: '', iconSize: [20, 20], iconAnchor: [10, 10]
+    })
+  }).addTo(map).bindPopup(`<b>Add this location?</b><br>${escHtml(name)}`).openPopup();
+
+  // Ask to confirm
+  const confirmed = confirm(`Add this location?\n\n${name}`);
+  if (confirmed) {
+    locations.push({ query: name, short: name.split(',')[0], lat, lng });
+    renderList();
+    updateMap();
+    findBtn.disabled = locations.length < 2;
+  }
+  map.removeLayer(clickMarker);
+  clickMarker = null;
+  isAddingFromMap = false;
+});
+
+// ---- Geocoding: Photon API ----
+async function photonSearch(query, limit = 5) {
+  const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=${limit}`;
+  const r = await fetch(url);
+  const d = await r.json();
+  if (!d || !d.features || !d.features.length) return [];
+  return d.features.map(f => {
+    const p = f.properties;
+    const parts = [p.name, p.street, p.city, p.state, p.country].filter(Boolean);
+    return {
+      display: parts.join(', ') || `${f.geometry.coordinates[1]}, ${f.geometry.coordinates[0]}`,
+      short: parts[0] || 'Location',
+      lat: f.geometry.coordinates[1],
+      lng: f.geometry.coordinates[0]
+    };
+  });
+}
+
+async function photonGeocode(query) {
+  const results = await photonSearch(query, 1);
+  return results.length ? results[0] : null;
+}
+
+async function nominatimSearch(query, limit = 5) {
+  const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=${limit}&addressdetails=1`;
+  const r = await fetch(url, { headers: { 'User-Agent': 'RoutePlannerApp/1.0' } });
+  if (!r.ok) return [];
+  const d = await r.json();
+  if (!d || !d.length) return [];
+  return d.map(item => ({
+    display: item.display_name,
+    short: item.display_name.split(',')[0],
+    lat: parseFloat(item.lat),
+    lng: parseFloat(item.lon)
+  }));
+}
+
+async function nominatimGeocode(query) {
+  const results = await nominatimSearch(query, 1);
+  return results.length ? results[0] : null;
+}
+
+async function searchAddress(query) {
+  if (GEOCODER === 'photon') {
+    try { return await photonSearch(query); } catch (e) { /* fall through */ }
+  }
+  try { return await nominatimSearch(query); } catch (e) { return []; }
+  return [];
+}
+
+async function geocodeAddress(query) {
+  if (GEOCODER === 'photon') {
+    try { const r = await photonGeocode(query); if (r) return r; } catch (e) { /* fall through */ }
+  }
+  try { const r = await nominatimGeocode(query); if (r) return r; } catch (e) { /* ignore */ }
+  return null;
+}
+
+// ---- UI Events ----
+addBtn.addEventListener('click', addCurrentSelection);
+addrInput.addEventListener('keydown', onKeyDown);
+addrInput.addEventListener('input', onInput);
+locateBtn.addEventListener('click', addMyLocation);
+findBtn.addEventListener('click', findRoute);
+
+function onInput() {
+  clearTimeout(searchTimeout);
+  const val = addrInput.value.trim();
+  if (val.length < 3) { hideSugg(); return; }
+  searchTimeout = setTimeout(async () => {
+    const results = await searchAddress(val);
+    if (results.length) showSugg(results);
+    else hideSugg();
+  }, 350);
+}
+
+function onKeyDown(e) {
+  const items = suggestionsEl.querySelectorAll('.sugg-item');
+  if (e.key === 'ArrowDown') { e.preventDefault(); selectedIdx = Math.min(selectedIdx + 1, items.length - 1); highlightSugg(items); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); selectedIdx = Math.max(selectedIdx - 1, -1); highlightSugg(items); }
+  else if (e.key === 'Enter') { e.preventDefault(); if (selectedIdx >= 0 && currentSugg[selectedIdx]) addFromSugg(currentSugg[selectedIdx]); else addCurrentSelection(); }
+  else if (e.key === 'Escape') hideSugg();
+}
+
+function highlightSugg(items) {
+  items.forEach((el, i) => el.classList.toggle('active', i === selectedIdx));
+  if (selectedIdx >= 0 && items[selectedIdx]) items[selectedIdx].scrollIntoView({ block: 'nearest' });
+}
+
+function showSugg(list) {
+  suggestionsEl.innerHTML = '';
+  suggestionsEl.style.display = 'block';
+  selectedIdx = -1;
+  currentSugg = list;
+  list.forEach((item, i) => {
+    const div = document.createElement('div');
+    div.className = 'sugg-item';
+    div.innerHTML = `<div class="name">${escHtml(item.short)}</div><div class="detail">${escHtml(item.display)}</div>`;
+    div.addEventListener('click', () => addFromSugg(item));
+    div.addEventListener('mouseenter', () => { selectedIdx = i; document.querySelectorAll('.sugg-item').forEach((el, j) => el.classList.toggle('active', j === i)); });
+    suggestionsEl.appendChild(div);
+  });
+}
+
+function hideSugg() { suggestionsEl.style.display = 'none'; currentSugg = []; selectedIdx = -1; }
+
+function addFromSugg(item) {
+  hideSugg();
+  locations.push({ query: item.display, short: item.short, lat: item.lat, lng: item.lng });
+  addrInput.value = '';
+  renderList();
+  updateMap();
+  findBtn.disabled = locations.length < 2;
+}
+
+function addCurrentSelection() {
+  const val = addrInput.value.trim();
+  if (!val) return;
+  if (currentSugg.length > 0) { addFromSugg(currentSugg[0]); return; }
+  addBtn.disabled = true;
+  addBtn.innerHTML = '<span class="spinner"></span> Searching...';
+  geocodeAddress(val).then(result => {
+    if (result) {
+      locations.push({ query: result.display, short: result.short, lat: result.lat, lng: result.lng });
+      addrInput.value = '';
+      renderList();
+      updateMap();
+      findBtn.disabled = locations.length < 2;
+    } else {
+      showError('Could not find that address. Try the suggestions or click on the map.');
+    }
+  }).catch(() => {
+    showError('Geocoding failed. Check your internet or click on the map.');
+  }).finally(() => {
+    addBtn.disabled = false;
+    addBtn.textContent = '+ Add';
+  });
+}
+
+async function addMyLocation() {
+  if (!navigator.geolocation) { showError('Geolocation not supported.'); return; }
+  locateBtn.disabled = true;
+  locateBtn.textContent = '⏳';
+  try {
+    const pos = await new Promise((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 10000, enableHighAccuracy: true });
+    });
+    const { latitude: lat, longitude: lng } = pos.coords;
+    let name = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+    try {
+      if (GEOCODER === 'photon') {
+        const url = `https://photon.komoot.io/reverse?lon=${lng}&lat=${lat}`;
+        const r = await fetch(url);
+        const d = await r.json();
+        if (d && d.features && d.features[0]) {
+          const p = d.features[0].properties;
+          const parts = [p.name, p.street, p.city, p.state, p.country].filter(Boolean);
+          name = parts.join(', ') || name;
+        }
+      } else {
+        const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`;
+        const r = await fetch(url, { headers: { 'User-Agent': 'RoutePlannerApp/1.0' } });
+        const d = await r.json();
+        if (d && d.display_name) name = d.display_name;
+      }
+    } catch (_) { /* keep coords */ }
+    locations.push({ query: name, short: '📍 My Location', lat, lng });
+    renderList();
+    updateMap();
+    findBtn.disabled = locations.length < 2;
+  } catch (err) {
+    if (err.code === 1) showError('Location access denied. Enable it in browser settings or type manually.');
+    else showError('Could not get location. Type your address or click the map.');
+  } finally {
+    locateBtn.disabled = false;
+    locateBtn.textContent = '📍';
+  }
+}
+
+function renderList() {
+  addrList.innerHTML = '';
+  addrCount.textContent = locations.length;
+  if (locations.length === 0) { statusMsg.style.display = 'block'; return; }
+  statusMsg.style.display = 'none';
+  locations.forEach((loc, i) => {
+    const div = document.createElement('div');
+    div.className = 'address-item';
+    div.innerHTML = `
+      <span class="num">${i + 1}</span>
+      <div class="text"><div class="short">${escHtml(loc.short)}</div><div class="full">${escHtml(loc.query)}</div></div>
+      <button class="remove-btn" data-index="${i}">&times;</button>
+    `;
+    div.querySelector('.remove-btn').addEventListener('click', () => {
+      locations.splice(i, 1);
+      renderList();
+      updateMap();
+      findBtn.disabled = locations.length < 2;
+      resultInfo.style.display = 'none';
+      if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
+    });
+    addrList.appendChild(div);
+  });
+}
+
+function escHtml(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+function updateMap() {
+  markers.forEach(m => map.removeLayer(m));
+  markers = [];
+  if (locations.length === 0) return;
+  const bounds = [];
+  locations.forEach((loc, i) => {
+    const icon = L.divIcon({
+      html: `<div style="background:#2c3e50;color:white;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;border:2px solid white;box-shadow:0 2px 6px rgba(0,0,0,0.3);">${i+1}</div>`,
+      className: '', iconSize: [28, 28], iconAnchor: [14, 14]
+    });
+    const m = L.marker([loc.lat, loc.lng], { icon }).addTo(map)
+      .bindPopup(`<b>${i+1}.</b> ${escHtml(loc.short)}`);
+    markers.push(m);
+    bounds.push([loc.lat, loc.lng]);
+  });
+  map.fitBounds(bounds, { padding: [50, 50] });
+}
+
+async function findRoute() {
+  if (locations.length < 2) return;
+  findBtn.disabled = true;
+  findBtn.innerHTML = '<span class="spinner"></span> Calculating...';
+  try {
+    const n = locations.length;
+    const coordsStr = locations.map(a => `${a.lng},${a.lat}`).join(';');
+    let dist;
+    try {
+      const url = `https://router.project-osrm.org/table/v1/driving/${coordsStr}?annotations=distance`;
+      const resp = await fetch(url);
+      const data = await resp.json();
+      if (!data || !data.distances) throw new Error('No distances');
+      dist = data.distances;
+    } catch (e) {
+      // Fallback: use Haversine distance if OSRM fails
+      dist = locations.map((a, i) => locations.map((b, j) => {
+        if (i === j) return 0;
+        const R = 6371000;
+        const dLat = (b.lat - a.lat) * Math.PI / 180;
+        const dLng = (b.lng - a.lng) * Math.PI / 180;
+        const lat1 = a.lat * Math.PI / 180;
+        const lat2 = b.lat * Math.PI / 180;
+        const aa = Math.sin(dLat/2)**2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng/2)**2;
+        return R * 2 * Math.atan2(Math.sqrt(aa), Math.sqrt(1-aa));
+      }));
+    }
+
+    // Nearest-neighbor from index 0
+    const visited = new Array(n).fill(false);
+    const order = [];
+    let current = 0;
+    visited[current] = true;
+    order.push(current);
+    for (let step = 1; step < n; step++) {
+      let nearest = -1, nearestDist = Infinity;
+      for (let j = 0; j < n; j++) {
+        if (!visited[j] && dist[current][j] < nearestDist) { nearestDist = dist[current][j]; nearest = j; }
+      }
+      visited[nearest] = true;
+      order.push(nearest);
+      current = nearest;
+    }
+
+    const orderedCoords = order.map(i => [locations[i].lat, locations[i].lng]);
+    drawRoute(orderedCoords, order);
+    renderRoutedList(order);
+    let totalKm = 0;
+    for (let i = 0; i < order.length - 1; i++) totalKm += dist[order[i]][order[i + 1]] / 1000;
+    totalDistSpan.textContent = totalKm.toFixed(1) + ' km';
+    const names = order.map((i, idx) => `${idx + 1}. ${locations[i].short}`);
+    routeSummary.textContent = names.join(' → ');
+    resultInfo.style.display = 'block';
+    resultInfo.scrollIntoView({ behavior: 'smooth' });
+  } catch (_) {
+    showError('Routing error. Try again.');
+  } finally {
+    findBtn.disabled = false;
+    findBtn.textContent = 'Find Shortest Route';
+  }
+}
+
+function drawRoute(orderedCoords, order) {
+  if (routeLine) map.removeLayer(routeLine);
+  routeLine = L.polyline(orderedCoords, { color: '#e67e22', weight: 4, opacity: 0.8 }).addTo(map);
+  map.fitBounds(routeLine.getBounds(), { padding: [50, 50] });
+  markers.forEach(m => map.removeLayer(m));
+  markers = [];
+  order.forEach((origIdx, routePos) => {
+    const loc = locations[origIdx];
+    const color = routePos === 0 ? '#27ae60' : (routePos === order.length - 1 ? '#e74c3c' : '#e67e22');
+    const icon = L.divIcon({
+      html: `<div style="background:${color};color:white;width:30px;height:30px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;border:3px solid white;box-shadow:0 2px 8px rgba(0,0,0,0.4);">${routePos+1}</div>`,
+      className: '', iconSize: [30, 30], iconAnchor: [15, 15]
+    });
+    const m = L.marker([loc.lat, loc.lng], { icon }).addTo(map)
+      .bindPopup(`<b>Stop ${routePos+1}</b><br>${escHtml(loc.short)}`);
+    markers.push(m);
+  });
+}
+
+function renderRoutedList(order) {
+  addrList.innerHTML = '';
+  order.forEach((origIdx, pos) => {
+    const loc = locations[origIdx];
+    const div = document.createElement('div');
+    div.className = 'address-item routed';
+    const label = pos === 0 ? 'Start' : (pos === order.length - 1 ? 'End' : `Stop ${pos + 1}`);
+    div.innerHTML = `<span class="num">${pos + 1}</span><div class="text"><div class="short"><strong>${label}:</strong> ${escHtml(loc.short)}</div></div>`;
+    addrList.appendChild(div);
+  });
+}
+</script>
+</body>
+</html>
